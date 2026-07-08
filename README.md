@@ -4,11 +4,23 @@ A miniature core-banking platform focused on getting the *hard 20%* right:
 correctness under concurrency, money-handling integrity, and auditability —
 the things a real bank's engineering org actually gets graded on.
 
-This repo ships seven services to production quality rather than many
-services to demo quality. Everything else (Statements, Elasticsearch,
-MinIO, an Admin/Analytics UI, a customer-facing frontend) is a documented
+This repo ships seven backend services to production quality rather than
+many services to demo quality, plus a [Next.js frontend](frontend/) that
+actually exercises all of them end to end. Everything else (Statements,
+Elasticsearch, MinIO, an Admin/Analytics dashboard) is a documented
 roadmap, not half-built. Every service exposes interactive API docs at
 `/swagger-ui.html` (springdoc-openapi).
+
+## Frontend
+
+[`frontend/`](frontend/) is a Next.js 16 (App Router) + TypeScript +
+Tailwind dashboard: register/login, open accounts, transfer money, add and
+OTP-verify beneficiaries, issue and manage cards, apply for loans and pay
+down the schedule, and view fraud alerts/notifications. See
+[frontend/README.md](frontend/README.md) for stack details. No API gateway
+exists yet, so it calls each backend service directly on its own port —
+CORS is configured on every service for `http://localhost:3000` to allow
+this.
 
 ## Services
 
@@ -36,6 +48,14 @@ roadmap, not half-built. Every service exposes interactive API docs at
 - **Redis-backed balance cache**: `GET /api/v1/accounts/{accountNumber}/balance`
   is `@Cacheable` with a 30s TTL, explicitly evicted for both legs of a
   transfer immediately after the ledger mutation.
+- **Account opening**: `POST /api/v1/accounts` opens a checking or savings
+  account for a given owner email (a denormalized reference to
+  auth-service's `User`, not a foreign key — services own their data
+  independently), with a generated account/routing number, per-type
+  interest rate, and a default daily limit. `GET
+  /api/v1/accounts/owner/{email}` lists an owner's accounts; freeze/unfreeze
+  endpoints flip `AccountStatus` and a frozen account's `debit()` throws
+  before any balance mutation happens.
 - **Beneficiaries with OTP verification + cooling-off period**: a transfer
   can't go to an arbitrary account number when a `beneficiaryId` is
   supplied — the beneficiary must have been added, OTP-verified, and past
@@ -216,9 +236,14 @@ docker compose up --build
 | notification-service | 8084 | `/swagger-ui.html` |
 | card-service | 8085 | `/swagger-ui.html` |
 | loan-service | 8086 | `/swagger-ui.html` |
+| **frontend** | **3000** | — |
 | Kafka | 9094 (host), 9092 (in-network) | |
 | Redis | 6379 | |
 | Postgres | 5432 (all services share one instance, separate schemas — see below) | |
+
+Open http://localhost:3000 once everything is up — it redirects to
+`/login`. Register a customer account, then log in and open a bank account
+from the dashboard to start exercising the rest of the flows.
 
 ### Running the tests
 
@@ -269,6 +294,19 @@ the sketch above is for quick reference, not the source of truth.
 
 ## Known gaps (honest, not hidden)
 
+- **JWTs are issued but not yet verified by any backend service.**
+  auth-service signs and rotates them correctly, and the frontend attaches
+  `Authorization: Bearer <token>` to every request, but no service (other
+  than auth-service's own `permitAll` endpoints) has a filter that actually
+  validates the token today. This is exactly why the API gateway is next
+  on the roadmap — token verification belongs at the edge, once one
+  exists, rather than duplicated across 7 services.
+- **Beneficiary OTPs are surfaced in the API response when
+  `bankingm.beneficiary.demo-mode=true`** (the local/docker-compose
+  default) — since no real SMS/email provider is wired up, this is what
+  makes the flow demoable end-to-end from the frontend. It's controlled by
+  a single property specifically so it's obvious this must be `false`
+  anywhere beyond a local demo; it's not just quietly hardcoded on.
 - The audit-service consumer is not itself deduplicated against Kafka
   redelivery — a redelivered `transaction-created` message would append a
   second, distinct log entry (not a *tamper*, but a *duplicate* fact). A
@@ -299,7 +337,8 @@ the sketch above is for quick reference, not the source of truth.
   card transactions → `transaction-created`, so fraud/audit/notification
   naturally extend to cover them.
 - **API gateway**: Spring Cloud Gateway as a single entry point with JWT
-  validation at the edge, rather than each service validating tokens itself.
+  validation actually enforced at the edge (today's JWTs are issued and
+  attached by the frontend but not verified by any service — see Known
+  gaps), rather than each service validating tokens itself.
 - **Later**: Customer/Statement services, Elasticsearch search, MinIO
-  document storage, 2FA/TOTP, Admin/Analytics dashboard, Next.js customer
-  frontend.
+  document storage, 2FA/TOTP, Admin/Analytics dashboard.
