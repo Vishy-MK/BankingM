@@ -1,0 +1,51 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: fraud-service
+  datasource:
+    url: jdbc:postgresql://localhost:5432/bankingm
+    username: bankingm
+    password: bankingm
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: fraud
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # Each service gets its own Postgres schema so Flyway's per-service
+    # migrations don't collide in a shared flyway_schema_history table.
+    schemas: fraud
+    default-schema: fraud
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: fraud-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+bankingm:
+  fraud:
+    high-amount-threshold-minor: 500000
+    velocity-window-seconds: 120
+    velocity-max-count: 3
+    flag-threshold: 50
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+
+logging:
+  level:
+    com.bankingm: INFO
